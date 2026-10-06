@@ -1,0 +1,2 @@
+C:\Users\laportec\Downloads\Perso\TeamsAwake\bin\Release\net8.0-windows\win-x64\publish\TeamsAwake.pdb
+C:\Users\laportec\Downloads\Perso\TeamsAwake\bin\Release\net8.0-windows\win-x64\publish\TeamsAwake.exe
