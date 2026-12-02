@@ -69,17 +69,26 @@ internal sealed class KeepAwakeEngine : IDisposable
         public IntPtr dwExtraInfo;
     }
 
-    private readonly System.Threading.Timer _timer;
+    // Timer WinForms : le Tick s'exécute sur le thread de l'interface, le même que Stop().
+    // SetThreadExecutionState(ES_CONTINUOUS) étant lié au thread appelant, c'est indispensable
+    // pour que Stop() annule réellement l'état posé par Tick().
+    private readonly System.Windows.Forms.Timer _timer;
     private readonly Action<string> _log;
     private bool _running;
     private const int IntervalMs = 25_000; // 25 s : sous le seuil d'inactivité Teams
 
+    private bool _lastTickOk = true;
+
     public bool IsRunning => _running;
+
+    /// <summary>Si false, seule la touche F15 est envoyée (pas de micro-déplacement de souris).</summary>
+    public bool MouseEnabled { get; set; } = true;
 
     public KeepAwakeEngine(Action<string> log)
     {
         _log = log;
-        _timer = new System.Threading.Timer(_ => Tick(), null, Timeout.Infinite, Timeout.Infinite);
+        _timer = new System.Windows.Forms.Timer { Interval = IntervalMs };
+        _timer.Tick += (_, _) => Tick();
     }
 
     public void Start()
@@ -87,14 +96,15 @@ internal sealed class KeepAwakeEngine : IDisposable
         if (_running) return;
         _running = true;
         _log("Démarré : anti-veille + anti-absence actifs.");
-        _timer.Change(0, IntervalMs);
+        _timer.Start();
+        Tick(); // premier tick immédiat
     }
 
     public void Stop()
     {
         if (!_running) return;
         _running = false;
-        _timer.Change(Timeout.Infinite, Timeout.Infinite);
+        _timer.Stop();
         SetThreadExecutionState((uint)ExecutionState.ES_CONTINUOUS);
         _log("Arrêté : Windows reprend sa gestion d'énergie normale.");
     }
@@ -109,32 +119,48 @@ internal sealed class KeepAwakeEngine : IDisposable
                        ExecutionState.ES_SYSTEM_REQUIRED |
                        ExecutionState.ES_DISPLAY_REQUIRED));
 
-            if (result == 0)
+            bool ok = result != 0;
+            if (!ok)
                 _log("Avertissement : SetThreadExecutionState a échoué.");
 
-            // 2) Activité réelle : micro-déplacement souris (1 px aller-retour) + F15.
-            SimulateActivity();
+            // 2) Activité réelle : micro-déplacement souris (1 px aller-retour, optionnel) + F15.
+            ok &= SimulateActivity();
 
-            _log("Tick OK (anti-veille réarmé + souris 1px + F15).");
+            // On ne logue que les changements d'état (évite ~3 400 lignes/jour).
+            if (ok && !_lastTickOk)
+                _log("Tick OK : retour à la normale.");
+            _lastTickOk = ok;
         }
         catch (Exception ex)
         {
+            _lastTickOk = false;
             _log($"Erreur dans Tick : {ex.Message}");
         }
     }
 
-    private static void SimulateActivity()
+    private bool SimulateActivity()
     {
         // Déplacement relatif +1px puis -1px : le curseur revient à sa position,
         // mouvement imperceptible mais compté comme activité réelle par Windows/Teams.
-        INPUT[] inputs =
+        var inputs = new List<INPUT>();
+        if (MouseEnabled)
         {
-            MouseMove(1, 0),
-            MouseMove(-1, 0),
-            Key(VK_F15, false),
-            Key(VK_F15, true),
-        };
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+            inputs.Add(MouseMove(1, 0));
+            inputs.Add(MouseMove(-1, 0));
+        }
+        inputs.Add(Key(VK_F15, false));
+        inputs.Add(Key(VK_F15, true));
+
+        uint sent = SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
+        if (sent != inputs.Count)
+        {
+            // Typiquement : entrée bloquée (UIPI, fenêtre élevée, session verrouillée).
+            if (_lastTickOk)
+                _log($"Avertissement : SendInput a envoyé {sent}/{inputs.Count} événements " +
+                     $"(erreur Win32 {Marshal.GetLastWin32Error()}).");
+            return false;
+        }
+        return true;
     }
 
     private static INPUT MouseMove(int dx, int dy) => new()
