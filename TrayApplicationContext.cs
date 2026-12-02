@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace TeamsAwake;
 
@@ -11,6 +12,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private readonly ToolStripMenuItem _toggleItem;
     private readonly ToolStripMenuItem _statusItem;
+    private readonly ToolStripMenuItem _mouseItem;
+    private readonly ContextMenuStrip _menu;
 
     private Icon? _iconOn;
     private Icon? _iconOff;
@@ -26,10 +29,17 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _statusItem = new ToolStripMenuItem("État : arrêté") { Enabled = false };
         _toggleItem = new ToolStripMenuItem("Démarrer", null, OnToggle);
 
-        var menu = new ContextMenuStrip();
+        _mouseItem = new ToolStripMenuItem("Micro-déplacement souris", null, OnToggleMouse)
+        {
+            Checked = true,
+            CheckOnClick = false,
+        };
+
+        var menu = _menu = new ContextMenuStrip();
         menu.Items.Add(_statusItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_toggleItem);
+        menu.Items.Add(_mouseItem);
         menu.Items.Add(new ToolStripMenuItem("Ouvrir les logs", null, OnOpenLogs));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("Quitter", null, OnQuit));
@@ -56,6 +66,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _engine.Start();
 
         UpdateUi();
+    }
+
+    private void OnToggleMouse(object? sender, EventArgs e)
+    {
+        _engine.MouseEnabled = !_engine.MouseEnabled;
+        _mouseItem.Checked = _engine.MouseEnabled;
+        Log(_engine.MouseEnabled
+            ? "Option : micro-déplacement souris activé (+ F15)."
+            : "Option : micro-déplacement souris désactivé (F15 seul).");
     }
 
     private void UpdateUi()
@@ -89,6 +108,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _engine.Stop();
         _engine.Dispose();
         _trayIcon.Visible = false;
+        _trayIcon.Dispose();
+        _menu.Dispose();
+        _iconOn?.Dispose();
+        _iconOff?.Dispose();
         Log("Application fermée.");
         ExitThread();
     }
@@ -112,8 +135,18 @@ internal sealed class TrayApplicationContext : ApplicationContext
             g.DrawEllipse(pen, 3, 3, 26, 26);
         }
         IntPtr hIcon = bmp.GetHicon();
-        // Clone pour détacher du handle natif, puis on peut libérer.
-        using var tmp = Icon.FromHandle(hIcon);
-        return (Icon)tmp.Clone();
+        try
+        {
+            // Clone pour détacher du handle natif, puis on le libère.
+            using var tmp = Icon.FromHandle(hIcon);
+            return (Icon)tmp.Clone();
+        }
+        finally
+        {
+            DestroyIcon(hIcon);
+        }
     }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool DestroyIcon(IntPtr hIcon);
 }
