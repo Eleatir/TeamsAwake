@@ -69,7 +69,10 @@ internal sealed class KeepAwakeEngine : IDisposable
         public IntPtr dwExtraInfo;
     }
 
-    private readonly System.Threading.Timer _timer;
+    // Timer WinForms : le Tick s'exécute sur le thread de l'interface, le même que Stop().
+    // SetThreadExecutionState(ES_CONTINUOUS) étant lié au thread appelant, c'est indispensable
+    // pour que Stop() annule réellement l'état posé par Tick().
+    private readonly System.Windows.Forms.Timer _timer;
     private readonly Action<string> _log;
     private bool _running;
     private const int IntervalMs = 25_000; // 25 s : sous le seuil d'inactivité Teams
@@ -79,7 +82,8 @@ internal sealed class KeepAwakeEngine : IDisposable
     public KeepAwakeEngine(Action<string> log)
     {
         _log = log;
-        _timer = new System.Threading.Timer(_ => Tick(), null, Timeout.Infinite, Timeout.Infinite);
+        _timer = new System.Windows.Forms.Timer { Interval = IntervalMs };
+        _timer.Tick += (_, _) => Tick();
     }
 
     public void Start()
@@ -87,14 +91,15 @@ internal sealed class KeepAwakeEngine : IDisposable
         if (_running) return;
         _running = true;
         _log("Démarré : anti-veille + anti-absence actifs.");
-        _timer.Change(0, IntervalMs);
+        _timer.Start();
+        Tick(); // premier tick immédiat
     }
 
     public void Stop()
     {
         if (!_running) return;
         _running = false;
-        _timer.Change(Timeout.Infinite, Timeout.Infinite);
+        _timer.Stop();
         SetThreadExecutionState((uint)ExecutionState.ES_CONTINUOUS);
         _log("Arrêté : Windows reprend sa gestion d'énergie normale.");
     }
