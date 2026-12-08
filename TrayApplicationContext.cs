@@ -1,6 +1,9 @@
+using System;
 using System.Drawing;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Windows.Forms;
 
 namespace TeamsAwake;
 
@@ -13,6 +16,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ToolStripMenuItem _toggleItem;
     private readonly ToolStripMenuItem _statusItem;
     private readonly ToolStripMenuItem _mouseItem;
+    private readonly ToolStripMenuItem _logItem;
     private readonly ContextMenuStrip _menu;
 
     private Icon? _iconOn;
@@ -35,11 +39,17 @@ internal sealed class TrayApplicationContext : ApplicationContext
             CheckOnClick = false,
         };
 
+        _logItem = new ToolStripMenuItem("Activer le journal (log)", null, OnToggleLog)
+        {
+            Checked = false,
+        };
+
         var menu = _menu = new ContextMenuStrip();
         menu.Items.Add(_statusItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_toggleItem);
         menu.Items.Add(_mouseItem);
+        menu.Items.Add(_logItem);
         menu.Items.Add(new ToolStripMenuItem("Ouvrir les logs", null, OnOpenLogs));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("Quitter", null, OnQuit));
@@ -54,7 +64,6 @@ internal sealed class TrayApplicationContext : ApplicationContext
         // Double-clic = démarrer/arrêter.
         _trayIcon.DoubleClick += OnToggle;
 
-        Log("Application lancée (statut : arrêté).");
         UpdateUi();
     }
 
@@ -66,6 +75,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _engine.Start();
 
         UpdateUi();
+    }
+
+    private void OnToggleLog(object? sender, EventArgs e)
+    {
+        _logger.Enabled = !_logger.Enabled;
+        _logItem.Checked = _logger.Enabled;
+        if (_logger.Enabled)
+            Log("Journal activé.");
     }
 
     private void OnToggleMouse(object? sender, EventArgs e)
@@ -88,6 +105,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private void OnOpenLogs(object? sender, EventArgs e)
     {
+        if (!File.Exists(_logger.LogPath))
+        {
+            MessageBox.Show("Aucun log : le journal est désactivé par défaut.\n" +
+                "Active-le avec « Activer le journal (log) » dans le menu.",
+                "TeamsAwake", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
         try
         {
             Process.Start(new ProcessStartInfo
